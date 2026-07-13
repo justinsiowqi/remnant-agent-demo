@@ -62,6 +62,11 @@ Options:
 `);
 }
 
+function formatDecision(entry: Awaited<ReturnType<typeof runSneakerShoppingAgent>>["decisionLog"][number]) {
+  const status = entry.success ? "ok" : "failed";
+  return `- ${entry.iteration}. ${entry.action} (${status}) - ${entry.rationale}\n  ${entry.observation}`;
+}
+
 async function main() {
   const cli = parseArgs(process.argv.slice(2));
 
@@ -116,6 +121,9 @@ async function main() {
 
   console.log("\nSimilar Listings");
   console.log(summarizeSimilar(result.similar));
+
+  console.log("\nAgent Decisions");
+  console.log(result.decisionLog.map(formatDecision).join("\n"));
 }
 
 main().catch((error) => {
