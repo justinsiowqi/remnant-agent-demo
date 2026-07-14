@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tool } from "langchain";
 import type { RemnantClient } from "../remnant-client.js";
 import {
   agentIntentSchema,
@@ -13,14 +14,7 @@ export type AgentToolName =
   | "searchProducts"
   | "getTotalCost"
   | "getSimilarProducts"
-  | "checkSellerTrust"
-  | "finalAnswer";
-
-export interface AgentToolDefinition {
-  name: AgentToolName;
-  description: string;
-  parameters: Record<string, unknown>;
-}
+  | "checkSellerTrust";
 
 export interface AgentToolObservation {
   ok: boolean;
@@ -29,142 +23,44 @@ export interface AgentToolObservation {
   error?: string;
 }
 
+export interface AgentToolEvent {
+  tool: AgentToolName;
+  args: unknown;
+  observation: AgentToolObservation;
+}
+
 export interface AgentToolContext {
   remnant: RemnantClient;
   memory: AgentToolMemory;
 }
 
-const searchProductsArgsSchema = agentIntentSchema.extend({
+export const searchProductsArgsSchema = agentIntentSchema.extend({
   limit: z.number().int().min(1).max(20).default(10),
 });
 
-const getTotalCostArgsSchema = z.object({
+export const getTotalCostArgsSchema = z.object({
   productId: z.string().min(1),
   country: z.string().length(2).default("FR"),
 });
 
-const getSimilarProductsArgsSchema = z.object({
+export const getSimilarProductsArgsSchema = z.object({
   productId: z.string().min(1),
   limit: z.number().int().min(1).max(12).default(6),
 });
 
-const checkSellerTrustArgsSchema = z.object({
+export const checkSellerTrustArgsSchema = z.object({
   sellerId: z.string().min(1),
   productId: z.string().min(1).optional(),
 });
-
-const finalAnswerArgsSchema = z.object({
-  recommendation: z.string().min(1),
-  caveats: z.array(z.string()).default([]),
-});
-
-export const agentToolDefinitions: AgentToolDefinition[] = [
-  {
-    name: "searchProducts",
-    description: "Search Remnant sneaker listings. Use again with widened or adjusted filters when results are weak.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["query", "category", "country", "sort"],
-      properties: {
-        query: { type: "string", description: "Short sneaker search query." },
-        brand: { type: ["string", "null"], description: "Brand filter, or null." },
-        department: { type: ["string", "null"], enum: ["MEN", "WOMEN", null] },
-        category: { type: "string", enum: ["SHOES"] },
-        maxPrice: { type: ["number", "null"], description: "Max item price from the buyer request, before shipping, or null." },
-        country: { type: "string", description: "Two-letter destination country code." },
-        sort: { type: "string", enum: ["price_asc", "newest"] },
-        limit: { type: "number", minimum: 1, maximum: 20 },
-      },
-    },
-  },
-  {
-    name: "getTotalCost",
-    description: "Get landed cost and richer seller/shipping details for one product.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["productId", "country"],
-      properties: {
-        productId: { type: "string" },
-        country: { type: "string", description: "Two-letter destination country code." },
-      },
-    },
-  },
-  {
-    name: "getSimilarProducts",
-    description: "Find similar listings for a promising product, including cross-brand alternatives.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["productId"],
-      properties: {
-        productId: { type: "string" },
-        limit: { type: "number", minimum: 1, maximum: 12 },
-      },
-    },
-  },
-  {
-    name: "checkSellerTrust",
-    description: "Summarize seller readiness, rating, reviews, and response speed from data already observed.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["sellerId"],
-      properties: {
-        sellerId: { type: "string" },
-        productId: { type: "string" },
-      },
-    },
-  },
-  {
-    name: "finalAnswer",
-    description: "Finish with the buyer-facing recommendation once enough evidence has been gathered.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["recommendation"],
-      properties: {
-        recommendation: { type: "string" },
-        caveats: { type: "array", items: { type: "string" } },
-      },
-    },
-  },
-];
-
-export const agentActionJsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["tool", "rationale", "arguments"],
-  properties: {
-    tool: {
-      type: "string",
-      enum: agentToolDefinitions.map((tool) => tool.name),
-    },
-    rationale: {
-      type: "string",
-      description: "One short reason for this next action.",
-    },
-    arguments: {
-      type: "object",
-      description: "Arguments for the selected tool.",
-    },
-  },
-};
-
-export interface FinalAnswer {
-  recommendation: string;
-  caveats: string[];
-}
 
 export class AgentToolMemory {
   readonly productsById = new Map<string, ProductSummary>();
   readonly quotesByProductId = new Map<string, ProductQuote>();
   readonly similarByProductId = new Map<string, SimilarProduct[]>();
   readonly sellersById = new Map<string, SellerSnapshot>();
+  readonly toolEvents: AgentToolEvent[] = [];
   searches: ProductSearchResponse[] = [];
   lastIntent: AgentIntent = agentIntentSchema.parse({});
-  finalAnswer: FinalAnswer | null = null;
 
   rememberProduct(product: ProductSummary) {
     this.productsById.set(product.id, product);
@@ -385,17 +281,6 @@ export async function executeAgentTool(
           data: snapshot ?? { sellerId: parsed.sellerId, productId: parsed.productId ?? null },
         };
       }
-
-      case "finalAnswer": {
-        const parsed = finalAnswerArgsSchema.parse(args);
-        context.memory.finalAnswer = parsed;
-
-        return {
-          ok: true,
-          summary: "Final answer provided.",
-          data: parsed,
-        };
-      }
     }
   } catch (error) {
     return {
@@ -404,4 +289,37 @@ export async function executeAgentTool(
       error: validationError(error),
     };
   }
+}
+
+export function createSneakerShoppingLangChainTools(context: AgentToolContext) {
+  function execute(name: AgentToolName) {
+    return async (args: unknown) => {
+      const observation = await executeAgentTool(name, args, context);
+      context.memory.toolEvents.push({ tool: name, args, observation });
+      return JSON.stringify(observation);
+    };
+  }
+
+  return [
+    tool(execute("searchProducts"), {
+      name: "searchProducts",
+      description: "Search Remnant sneaker listings. Use again with widened or adjusted filters when results are weak.",
+      schema: searchProductsArgsSchema,
+    }),
+    tool(execute("getTotalCost"), {
+      name: "getTotalCost",
+      description: "Get landed cost and richer seller/shipping details for one product.",
+      schema: getTotalCostArgsSchema,
+    }),
+    tool(execute("getSimilarProducts"), {
+      name: "getSimilarProducts",
+      description: "Find similar listings for a promising product, including cross-brand alternatives.",
+      schema: getSimilarProductsArgsSchema,
+    }),
+    tool(execute("checkSellerTrust"), {
+      name: "checkSellerTrust",
+      description: "Summarize seller readiness, rating, reviews, and response speed from data already observed.",
+      schema: checkSellerTrustArgsSchema,
+    }),
+  ];
 }

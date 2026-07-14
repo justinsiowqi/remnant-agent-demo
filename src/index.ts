@@ -1,5 +1,4 @@
 import { config } from "./config.js";
-import { createOllamaClient } from "./llm/ollama.js";
 import { createRemnantClient } from "./remnant-client.js";
 import { runSneakerShoppingAgent } from "./agents/sneaker-shopping-agent.js";
 import { demos, formatDemoList, getDemo } from "./demos/index.js";
@@ -86,10 +85,6 @@ async function main() {
   }
 
   const request = cli.request || demo.defaultRequest;
-  const llm = createOllamaClient({
-    baseUrl: config.ollamaBaseUrl,
-    model: config.ollamaModel,
-  });
   const remnant = createRemnantClient({
     baseUrl: config.remnantApiBaseUrl,
     token: config.remnantAgentToken,
@@ -101,7 +96,12 @@ async function main() {
   console.log(`Remnant: ${config.remnantApiBaseUrl}`);
   console.log(`Model:   ${config.ollamaModel}\n`);
 
-  const result = await runSneakerShoppingAgent({ request, llm, remnant });
+  const result = await runSneakerShoppingAgent({
+    request,
+    remnant,
+    ollamaBaseUrl: config.ollamaBaseUrl,
+    ollamaModel: config.ollamaModel,
+  });
 
   if (cli.json) {
     console.log(JSON.stringify(result, null, 2));

@@ -22,11 +22,11 @@ Find me Salomon sneakers under $80 shipped to France.
 
 the demo:
 
-1. Gives a local Ollama model a small set of Remnant tools.
-2. Lets the model choose each next action as constrained JSON.
+1. Creates a LangChain agent backed by a local Ollama model.
+2. Gives the agent a small set of Remnant marketplace tools.
 3. Calls search, total-cost, similar-listing, and seller-trust tools as requested.
-4. Feeds compact observations back into the model for the next decision.
-5. Stops when the model emits a final recommendation or the loop reaches its cap.
+4. Lets LangChain run the model/tool loop until the agent has enough evidence.
+5. Returns the agent's final buyer recommendation with a structured decision trace.
 
 ## Requirements
 
@@ -106,7 +106,8 @@ including tool observations, quotes, similar listings, and the final answer.
 
 Buyer-side shopping agent that:
 
-- chooses tool calls with a local model instead of following a fixed workflow
+- uses LangChain plus local Ollama as the agent framework
+- chooses tool calls instead of following a fixed workflow
 - searches Remnant sneaker listings and can re-search when results are weak
 - computes landed cost for candidate products
 - checks seller payment readiness, rating, review count, and response time
@@ -123,7 +124,6 @@ src/
   types.ts                         Shared schemas and API types
   demos/                           Demo registry
   agents/                          Agent orchestration
-  llm/                             Local model adapters
   prompts/                         Prompt modules
   utils/                           Output formatting helpers
 ```
